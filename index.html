@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Natal: Ornamen</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#0b1630;color:#eef3fb;max-width:900px;margin:auto;padding:16px}
+  label{display:block;margin:12px 0}
+  button,select{font-size:1rem;padding:8px 16px;margin-right:8px}
+  canvas{width:100%;margin-top:12px;border-radius:8px}
+</style>
+</head>
+<body>
+<h1>Video Natal 16:9</h1>
+<label>Pohon Natal: <input type="file" id="fp" accept="image/png"></label>
+<label>Boneka salju: <input type="file" id="fs" accept="image/png"></label>
+<label>Ornamen kuning dan merah (pilih keduanya): <input type="file" id="fo" accept="image/png" multiple></label>
+<label>Butiran salju (pilih 3 model): <input type="file" id="ff" accept="image/png" multiple></label>
+<select id="ukuran"><option value="3840">4K (3840×2160)</option><option value="1920">HD (1920×1080)</option></select>
+<button id="lihat">Pratinjau</button><button id="buat">Buat MP4</button>
+<p id="status">Pilih gambar dulu.</p>
+<canvas id="c" width="1920" height="1080"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.5/build/mp4-muxer.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const c = $("c"), x = c.getContext("2d");
+const FPS = 30, DETIK = 15, N = FPS * DETIK, TAU = Math.PI * 2;
+const acak = (n, buat) => Array.from({length: n}, buat);
+const salju = acak(90, (_, i) => ({x: Math.random(), y: Math.random(), f: Math.random() * TAU, k: i % 3, m: Math.floor(i / 3) % 3}));
+const bokeh = acak(35, () => ({x: Math.random(), y: Math.random() * .75, f: Math.random() * TAU, r: .01 + Math.random() * .013}));
+let pohon, boneka, ornamen = [], butiran = [], nomorPratinjau = 0, sibuk = false;
+
+async function muat() {
+  if (!$("fp").files[0] || !$("fs").files[0] || !$("fo").files.length || !$("ff").files.length)
+    throw new Error("Pilih semua gambar dulu.");
+  const baca = id => Promise.all([...$(id).files].map(f => createImageBitmap(f)));
+  [[pohon], [boneka], ornamen, butiran] = await Promise.all(["fp", "fs", "fo", "ff"].map(baca));
+}
+
+// gambar PNG: (px, py) = titik tengah atas, muat di dalam kotak maksW x maksH
+function taruh(im, px, py, maksW, maksH) {
+  const s = Math.min(maksW / im.width, maksH / im.height);
+  x.drawImage(im, px - im.width * s / 2, py, im.width * s, im.height * s);
+  return im.height * s;
+}
+
+function bulat(px, py, r, warna) {
+  const g = x.createRadialGradient(px, py, 0, px, py, r);
+  g.addColorStop(0, warna); g.addColorStop(.5, warna); g.addColorStop(1, "transparent");
+  x.fillStyle = g; x.beginPath(); x.arc(px, py, r, 0, TAU); x.fill();
+}
+
+function gambar(t) {               // t = 0..1, gerak kembali ke awal (loop mulus)
+  const W = c.width, H = c.height, w = TAU * t;
+  const g = x.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#05070f"); g.addColorStop(1, "#111a33");
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  bokeh.forEach(b => bulat(b.x * W + Math.sin(w + b.f) * W * .006, b.y * H, b.r * H, "rgba(255,205,110,.3)"));
+  x.fillStyle = "#e8f0fa"; x.beginPath(); x.ellipse(W / 2, H * 1.17, W * .7, H * .33, 0, 0, TAU); x.fill();
+  // pohon dan boneka salju
+  const bawah = (im, px, maksW, maksH) => {
+    const s = Math.min(maksW / im.width, maksH / im.height);
+    taruh(im, px, H * .92 - im.height * s, maksW, maksH);
+  };
+  bawah(pohon, W * .32, W * .36, H * .66);
+  x.save(); x.translate(W * .7, H * .92); x.rotate(Math.sin(w * 4) * .035);
+  const sb = Math.min(W * .26 / boneka.width, H * .42 / boneka.height);
+  x.drawImage(boneka, -boneka.width * sb / 2, -boneka.height * sb, boneka.width * sb, boneka.height * sb);
+  x.restore();
+  // ornamen bergantung, kuning dan merah bergantian
+  [.08, .2, .5, .8, .92].forEach((pos, j) => {
+    const tali = H * [.12, .22, .08, .2, .11][j];
+    x.save(); x.translate(W * pos, 0); x.rotate(Math.sin(w * 3 + j) * .08);
+    x.strokeStyle = "#c9a85c"; x.lineWidth = H * .002;
+    x.beginPath(); x.moveTo(0, 0); x.lineTo(0, tali + H * .005); x.stroke();
+    taruh(ornamen[j % ornamen.length], 0, tali, W * .08, H * .15);
+    x.restore();
+  });
+  // butiran salju jatuh sambil berputar
+  salju.forEach(s => {
+    const im = butiran[s.m % butiran.length];
+    const ukuran = H * [.018, .028, .042][s.k];
+    const y = ((s.y + t * (s.k + 1)) % 1) * H * 1.1 - H * .05;
+    x.save(); x.translate(s.x * W + Math.sin(w * 3 + s.f) * W * .008, y);
+    x.rotate(w * (s.f > Math.PI ? 1 : -1) + s.f);
+    x.globalAlpha = .9;
+    taruh(im, 0, -ukuran / 2, ukuran, ukuran);
+    x.restore();
+  });
+}
+
+function aturUkuran() {
+  c.width = +$("ukuran").value; c.height = c.width * 9 / 16;
+}
+
+$("lihat").onclick = async () => {
+  if (sibuk) return;
+  try {
+    await muat(); aturUkuran();
+    cancelAnimationFrame(nomorPratinjau);
+    const putar = ms => { gambar((ms / 1000 / DETIK) % 1); nomorPratinjau = requestAnimationFrame(putar); };
+    nomorPratinjau = requestAnimationFrame(putar);
+    $("status").textContent = "Pratinjau berjalan.";
+  } catch (e) { $("status").textContent = e.message; }
+};
+
+$("buat").onclick = async () => {
+  if (sibuk) return;
+  sibuk = true;
+  try {
+    if (!window.VideoEncoder) throw new Error("Buka di Chrome atau Edge versi terbaru.");
+    await muat(); cancelAnimationFrame(nomorPratinjau); aturUkuran();
+    const atur = {codec: "avc1.640033", width: c.width, height: c.height, framerate: FPS,
+                  bitrate: c.width > 2000 ? 40e6 : 15e6};
+    if (!(await VideoEncoder.isConfigSupported(atur)).supported)
+      throw new Error("Perangkat ini tidak bisa membuat ukuran tersebut. Pilih HD.");
+    const muxer = new Mp4Muxer.Muxer({target: new Mp4Muxer.ArrayBufferTarget(),
+      video: {codec: "avc", width: c.width, height: c.height, frameRate: FPS}, fastStart: "in-memory"});
+    let gagal;
+    const enc = new VideoEncoder({output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: e => gagal = e});
+    enc.configure(atur);
+    for (let i = 0; i < N; i++) {
+      if (gagal) throw gagal;
+      gambar(i / N);
+      const frame = new VideoFrame(c, {timestamp: i * 1e6 / FPS, duration: 1e6 / FPS});
+      enc.encode(frame, {keyFrame: i % 60 === 0}); frame.close();
+      while (enc.encodeQueueSize > 5 && !gagal) await new Promise(r => setTimeout(r, 10));
+      if (i % 15 === 0) { $("status").textContent = `Membuat video: ${Math.round(i / N * 100)}%`; await new Promise(r => setTimeout(r)); }
+    }
+    await enc.flush(); muxer.finalize();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([muxer.target.buffer], {type: "video/mp4"}));
+    a.download = "natal_ornamen.mp4"; a.click();
+    $("status").textContent = "Selesai. natal_ornamen.mp4 sudah diunduh.";
+  } catch (e) { $("status").textContent = "Gagal: " + e.message; }
+  sibuk = false;
+};
+</script>
+</body>
+</html>
